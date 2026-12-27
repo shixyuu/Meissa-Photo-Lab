@@ -603,9 +603,7 @@ fn build_srgb_preview(img: &LinearRgbImage, max_dim: usize) -> (usize, usize, Ve
             let sg = cam_to_srgb[3] * r + cam_to_srgb[4] * g + cam_to_srgb[5] * b;
             let sb = cam_to_srgb[6] * r + cam_to_srgb[7] * g + cam_to_srgb[8] * b;
 
-            out.push(crate::preview::linear_to_srgb_u8(sr));
-            out.push(crate::preview::linear_to_srgb_u8(sg));
-            out.push(crate::preview::linear_to_srgb_u8(sb));
+            out.extend_from_slice(&crate::preview::linear_rgb_to_srgb_u8([sr, sg, sb]));
         }
     }
 

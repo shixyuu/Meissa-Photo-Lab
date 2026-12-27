@@ -92,9 +92,10 @@ pub fn render_srgb_preview(
                 let sg = cam_to_srgb[3] * r + cam_to_srgb[4] * g + cam_to_srgb[5] * b;
                 let sb = cam_to_srgb[6] * r + cam_to_srgb[7] * g + cam_to_srgb[8] * b;
 
-                dst[0] = linear_to_srgb_u8(sr);
-                dst[1] = linear_to_srgb_u8(sg);
-                dst[2] = linear_to_srgb_u8(sb);
+                let [or, og, ob] = linear_rgb_to_srgb_u8([sr, sg, sb]);
+                dst[0] = or;
+                dst[1] = og;
+                dst[2] = ob;
                 dst[3] = 255;
             }
         });
@@ -178,9 +179,10 @@ pub fn quick_bayer_preview(frame: &BayerFrame, max_dim: usize, extra_ev: f32) ->
                 let sg = cam_to_srgb[3] * r + cam_to_srgb[4] * g + cam_to_srgb[5] * b;
                 let sb = cam_to_srgb[6] * r + cam_to_srgb[7] * g + cam_to_srgb[8] * b;
 
-                dst[0] = linear_to_srgb_u8(sr);
-                dst[1] = linear_to_srgb_u8(sg);
-                dst[2] = linear_to_srgb_u8(sb);
+                let [or, og, ob] = linear_rgb_to_srgb_u8([sr, sg, sb]);
+                dst[0] = or;
+                dst[1] = og;
+                dst[2] = ob;
                 dst[3] = 255;
             }
         });
@@ -233,7 +235,21 @@ pub fn compute_histogram(preview: &SrgbPreview) -> RgbHistogram {
     }
 }
 
-/// Builds a row-normalized camera-to-linear-sRGB 3×3 matrix from camera metadata.
+/// Builds a camera-to-linear-sRGB 3×3 matrix from camera metadata.
+///
+/// The row normalization must be applied to the sRGB→camera matrix *before*
+/// inverting it (the dcraw/rawler construction):
+///
+/// ```text
+/// rgb2cam = row_normalize(xyz2cam × sRGB→XYZ)
+/// cam2rgb = invert(rgb2cam)
+/// ```
+///
+/// Normalizing the final cam→sRGB matrix instead also keeps neutral
+/// `[1, 1, 1]` neutral, so gray patches look correct, but it badly distorts
+/// saturated colors: with a Nikon D7100 D65 matrix the green row becomes
+/// `[-0.31, 1.92, -0.61]`, which drives the green channel of orange
+/// subjects negative (clamped to zero, rendering them pure red).
 pub(crate) fn build_cam_to_srgb_matrix(meta: &CameraMetadata) -> [f32; 9] {
     // Prefer D65 matrix (code 21) for preview rendering.
     let mat = meta
@@ -246,27 +262,27 @@ pub(crate) fn build_cam_to_srgb_matrix(meta: &CameraMetadata) -> [f32; 9] {
     let Some(xyz_to_cam) = mat else {
         return [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
     };
-    let Some(cam_to_xyz) = invert_3x3(&xyz_to_cam) else {
-        return [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
-    };
 
-    const XYZ_D65_TO_SRGB: [f32; 9] = [
-        3.240_454_2, -1.537_138_5, -0.498_531_4,
-        -0.969_266, 1.876_010_8, 0.041_556,
-        0.055_643_4, -0.204_025_9, 1.057_225_2,
+    const SRGB_TO_XYZ_D65: [f32; 9] = [
+        0.412_456_4, 0.357_576_1, 0.180_437_5,
+        0.212_672_9, 0.715_152_2, 0.072_175_0,
+        0.019_333_9, 0.119_192, 0.950_304_1,
     ];
 
-    let mut prod = mul_3x3(&XYZ_D65_TO_SRGB, &cam_to_xyz);
-    // Row-normalize so neutral [1,1,1] stays neutral [1,1,1].
+    let mut rgb_to_cam = mul_3x3(&xyz_to_cam, &SRGB_TO_XYZ_D65);
+    // Row-normalize so that sRGB neutral [1,1,1] maps to camera neutral
+    // [1,1,1]; the inverse then maps white-balanced camera neutral back to
+    // sRGB neutral without further scaling.
     for row in 0..3 {
-        let sum = prod[row * 3] + prod[row * 3 + 1] + prod[row * 3 + 2];
+        let sum = rgb_to_cam[row * 3] + rgb_to_cam[row * 3 + 1] + rgb_to_cam[row * 3 + 2];
         if sum.abs() > 1e-4 {
-            prod[row * 3] /= sum;
-            prod[row * 3 + 1] /= sum;
-            prod[row * 3 + 2] /= sum;
+            rgb_to_cam[row * 3] /= sum;
+            rgb_to_cam[row * 3 + 1] /= sum;
+            rgb_to_cam[row * 3 + 2] /= sum;
         }
     }
-    prod
+
+    invert_3x3(&rgb_to_cam).unwrap_or([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
 }
 
 fn invert_3x3(m: &[f32; 9]) -> Option<[f32; 9]> {
@@ -310,4 +326,103 @@ pub(crate) fn linear_to_srgb_u8(v: f32) -> u8 {
         1.055 * c.powf(1.0 / 2.4) - 0.055
     };
     (s * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// Converts one linear sRGB pixel to 8-bit sRGB with highlight handling.
+///
+/// White balance is applied after sensor saturation, so a fully saturated
+/// neutral pixel arrives here as e.g. `[2.69, 0.71, 1.81]` (green lags
+/// because its WB gain is 1.0 while red/blue gains are > 1). Clamping each
+/// channel independently would render that as magenta `(255, 220, 255)`.
+/// Instead, following rawler's `clip_euclidean_norm_avg`, pixels above 1.0
+/// are averaged between their hue-preserving max-normalized color and their
+/// Euclidean norm, rolling saturated highlights off toward white while
+/// keeping moderately over-range colors recognizable.
+#[inline]
+pub(crate) fn linear_rgb_to_srgb_u8(rgb: [f32; 3]) -> [u8; 3] {
+    let clipped = rgb.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
+    let max_val = clipped[0].max(clipped[1]).max(clipped[2]);
+    let rolled = if max_val > 1.0 {
+        let eucl = (clipped[0] * clipped[0]
+            + clipped[1] * clipped[1]
+            + clipped[2] * clipped[2])
+            .sqrt()
+            / 3.0_f32.sqrt();
+        clipped.map(|v| (v / max_val + eucl) * 0.5)
+    } else {
+        clipped
+    };
+    [
+        linear_to_srgb_u8(rolled[0]),
+        linear_to_srgb_u8(rolled[1]),
+        linear_to_srgb_u8(rolled[2]),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image::IlluminantMatrix;
+
+    /// Nikon D7100 D65 XYZ→camera matrix and as-shot WB from DSC_6286.NEF,
+    /// the frame that exposed the preview color bugs.
+    fn d7100_metadata() -> CameraMetadata {
+        CameraMetadata {
+            wb_coeffs: [2.28125, 1.0, 1.5898438],
+            color_matrices: vec![IlluminantMatrix {
+                illuminant_code: 21,
+                matrix: [
+                    0.8322, -0.3112, -0.1047,
+                    -0.6367, 1.4342, 0.2179,
+                    -0.0988, 0.1638, 0.6394,
+                ],
+            }],
+            ..CameraMetadata::default()
+        }
+    }
+
+    fn apply(m: &[f32; 9], v: [f32; 3]) -> [f32; 3] {
+        [
+            m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
+            m[3] * v[0] + m[4] * v[1] + m[5] * v[2],
+            m[6] * v[0] + m[7] * v[1] + m[8] * v[2],
+        ]
+    }
+
+    #[test]
+    fn cam_matrix_keeps_neutral_neutral() {
+        let m = build_cam_to_srgb_matrix(&d7100_metadata());
+        let out = apply(&m, [0.25, 0.25, 0.25]);
+        for v in out {
+            assert!((v - 0.25).abs() < 1e-4, "neutral drifted: {out:?}");
+        }
+    }
+
+    #[test]
+    fn cam_matrix_keeps_orange_green_positive() {
+        // White-balanced camera RGB of the orange construction sign in
+        // DSC_6286.NEF. The old final-matrix row normalization drove the
+        // green channel negative, rendering the sign pure red.
+        let m = build_cam_to_srgb_matrix(&d7100_metadata());
+        let out = apply(&m, [0.157, 0.026, 0.010]);
+        assert!(out[1] > 0.0, "orange lost its green channel: {out:?}");
+        assert!(out[0] > out[1] && out[1] > out[2], "not orange: {out:?}");
+    }
+
+    #[test]
+    fn saturated_neutral_highlight_rolls_to_white_not_magenta() {
+        // Sensor-saturated neutral after WB + matrix: green lags because
+        // its WB gain is 1.0. Per-channel clamping gave (255, 220, 255).
+        let m = build_cam_to_srgb_matrix(&d7100_metadata());
+        let wb = d7100_metadata().wb_coeffs;
+        let linear = apply(&m, wb);
+        let out = linear_rgb_to_srgb_u8(linear);
+        assert_eq!(out, [255, 255, 255], "highlight not white: {out:?}");
+    }
+
+    #[test]
+    fn in_range_pixel_is_unchanged_by_highlight_rolloff() {
+        let out = linear_rgb_to_srgb_u8([0.18, 0.18, 0.18]);
+        assert_eq!(out, [linear_to_srgb_u8(0.18); 3]);
+    }
 }
