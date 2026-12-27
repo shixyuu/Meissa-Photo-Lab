@@ -95,6 +95,10 @@ struct ProcessArgs {
     /// Enable isolated single-pixel hot-pixel suppression.
     #[arg(long)]
     hot_pixel_filter: bool,
+    /// Super Pixel opponent-chroma Gaussian lowpass sigma in output pixels
+    /// (0 disables; suppresses false color from half-rate R/B sampling).
+    #[arg(long, default_value_t = 1.0)]
+    sp_chroma_lowpass: f32,
     /// Missing-row interpolation algorithm for Dual ISO.
     #[arg(long, value_enum, default_value_t = InterpArg::Edge)]
     interp: InterpArg,
@@ -336,6 +340,7 @@ impl ProcessArgs {
                 alignment,
                 green_balance: self.green_balance,
                 hot_pixel_filter: self.hot_pixel_filter,
+                chroma_lowpass: self.sp_chroma_lowpass,
             },
             dual_iso: DualIsoConfig {
                 interpolation,

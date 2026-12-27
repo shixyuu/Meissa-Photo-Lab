@@ -295,6 +295,16 @@ fn show_preprocess_tab(
                             .checkbox(&mut state.pipeline.sp_hot_pixel_filter, "Hot pixel filter")
                             .on_hover_text("Suppresses isolated single-pixel spikes using 4 same-color neighbors")
                             .changed();
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(
+                                    &mut state.pipeline.sp_chroma_lowpass,
+                                    0.0..=3.0,
+                                )
+                                .text("Chroma lowpass"),
+                            )
+                            .on_hover_text("Gaussian sigma for opponent-chroma lowpass; suppresses false color from half-rate R/B sampling (0 = off)")
+                            .changed();
                     },
                 );
             }

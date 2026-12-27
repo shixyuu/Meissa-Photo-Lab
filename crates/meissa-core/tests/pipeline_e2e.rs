@@ -33,6 +33,7 @@ fn superpixel_e2e_roundtrip_with_rawler() {
             alignment: SuperPixelAlignment::Exact,
             green_balance: false,
             hot_pixel_filter: false,
+            chroma_lowpass: 0.0,
         },
         dng: DngOutputConfig {
             bit_depth: BitDepth::U16,

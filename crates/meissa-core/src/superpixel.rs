@@ -15,13 +15,35 @@ pub enum SuperPixelAlignment {
 }
 
 /// Configuration for Bayer Super Pixel processing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SuperPixelConfig {
     pub alignment: SuperPixelAlignment,
     /// Match G2 (Gb) sensitivity to G1 (Gr) using the robust median midtone ratio.
     pub green_balance: bool,
     /// Replace isolated single-pixel hot spikes using same-color 4-neighbors.
     pub hot_pixel_filter: bool,
+    /// Gaussian sigma (in output pixels) for opponent-chroma lowpass applied after
+    /// collapse. R and B are sampled at half rate with no anti-alias filter, so
+    /// high-frequency chroma folds into false color; lowpassing `R-G` / `B-G`
+    /// while keeping G untouched removes that aliasing at negligible perceived
+    /// cost (chroma acuity is far below luma acuity). `0.0` disables.
+    #[serde(default = "default_chroma_lowpass")]
+    pub chroma_lowpass: f32,
+}
+
+fn default_chroma_lowpass() -> f32 {
+    1.0
+}
+
+impl Default for SuperPixelConfig {
+    fn default() -> Self {
+        Self {
+            alignment: SuperPixelAlignment::Exact,
+            green_balance: false,
+            hot_pixel_filter: false,
+            chroma_lowpass: default_chroma_lowpass(),
+        }
+    }
 }
 
 /// Converts an unscaled [`BayerFrame`] into a half-resolution [`LinearRgbImage`] via Super Pixel.
@@ -143,6 +165,10 @@ pub fn superpixel_normalized_bayer(
             }
         });
 
+    if cfg.chroma_lowpass > 0.0 {
+        apply_chroma_lowpass(&mut out, out_w, out_h, cfg.chroma_lowpass, metadata.wb_coeffs);
+    }
+
     Ok(LinearRgbImage {
         width: out_w,
         height: out_h,
@@ -188,6 +214,76 @@ fn sample_centroid_aligned(
     let p11 = src[ny * width + nx];
 
     (9.0 * p00 + 3.0 * p01 + 3.0 * p10 + p11) * (1.0 / 16.0)
+}
+
+/// Separable Gaussian lowpass on white-balanced opponent chroma
+/// (`R*wb_r - G`, `B*wb_b - G`); G is untouched, so luma detail from the
+/// measured green average is preserved exactly. WB normalization matters:
+/// in raw camera space a neutral has `R-G ~= -0.6*G`, and blurring that
+/// would leak luma into chroma and tint edges green.
+fn apply_chroma_lowpass(data: &mut [f32], width: usize, height: usize, sigma: f32, wb: [f32; 3]) {
+    let wb_r = if wb[0].is_finite() && wb[0] > 1e-4 { wb[0] } else { 1.0 };
+    let wb_b = if wb[2].is_finite() && wb[2] > 1e-4 { wb[2] } else { 1.0 };
+    let sigma = sigma.clamp(0.05, 4.0);
+    if width < 3 || height < 3 {
+        return;
+    }
+    let radius = ((3.0 * sigma).ceil() as isize).max(1);
+    let mut kernel = Vec::with_capacity((2 * radius + 1) as usize);
+    let mut sum = 0.0_f32;
+    for i in -radius..=radius {
+        let w = (-0.5 * (i as f32 / sigma).powi(2)).exp();
+        kernel.push(w);
+        sum += w;
+    }
+    for w in &mut kernel {
+        *w /= sum;
+    }
+
+    let n = width * height;
+    let mut c1 = vec![0.0_f32; n];
+    let mut c2 = vec![0.0_f32; n];
+    for (i, p) in data.as_chunks::<3>().0.iter().enumerate() {
+        c1[i] = p[0] * wb_r - p[1];
+        c2[i] = p[2] * wb_b - p[1];
+    }
+
+    let blur_pass = |src: &[f32], horizontal: bool| -> Vec<f32> {
+        let mut dst = vec![0.0_f32; n];
+        dst.par_chunks_mut(width)
+            .enumerate()
+            .for_each(|(y, out_row)| {
+                for (x, dst_px) in out_row.iter_mut().enumerate() {
+                    let mut acc = 0.0_f32;
+                    for (ki, &kw) in kernel.iter().enumerate() {
+                        let off = ki as isize - radius;
+                        let (sx, sy) = if horizontal {
+                            ((x as isize + off).clamp(0, (width - 1) as isize) as usize, y)
+                        } else {
+                            (x, (y as isize + off).clamp(0, (height - 1) as isize) as usize)
+                        };
+                        acc += kw * src[sy * width + sx];
+                    }
+                    *dst_px = acc;
+                }
+            });
+        dst
+    };
+
+    let c1 = blur_pass(&blur_pass(&c1, true), false);
+    let c2 = blur_pass(&blur_pass(&c2, true), false);
+
+    data.par_chunks_mut(width * 3)
+        .enumerate()
+        .for_each(|(y, out_row)| {
+            for x in 0..width {
+                let i = y * width + x;
+                let o = x * 3;
+                let g = out_row[o + 1];
+                out_row[o] = ((g + c1[i]) / wb_r).max(0.0);
+                out_row[o + 2] = ((g + c2[i]) / wb_b).max(0.0);
+            }
+        });
 }
 
 fn filter_hot_pixels(width: usize, height: usize, src: &[f32]) -> Vec<f32> {
@@ -337,6 +433,7 @@ mod tests {
                 alignment: SuperPixelAlignment::CentroidAligned,
                 green_balance: false,
                 hot_pixel_filter: false,
+                chroma_lowpass: 0.0,
             };
             let rgb = superpixel_bayer(&frame, &cfg).unwrap();
             // Interior 2x2 cells have valid +/-2 neighbors in all directions.
@@ -373,10 +470,73 @@ mod tests {
             alignment: SuperPixelAlignment::Exact,
             green_balance: true,
             hot_pixel_filter: false,
+            chroma_lowpass: 0.0,
         };
         let rgb = superpixel_bayer(&frame, &cfg).unwrap();
         let p = rgb.pixel(4, 4);
         assert_relative_eq!(p[1], 0.5, epsilon = 1e-4);
+    }
+
+    #[test]
+    fn chroma_lowpass_attenuates_checkerboard_chroma_keeps_green() {
+        // Alternating red/blue 2x2 cells: pure high-frequency chroma, constant G.
+        let (w, h) = (32, 32);
+        let mut data = vec![0.0_f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let cell_red = ((x / 2) + (y / 2)) % 2 == 0;
+                let v = match BayerPattern::Rggb.color_at(y, x) {
+                    crate::image::ColorChannel::Red => if cell_red { 0.8 } else { 0.2 },
+                    crate::image::ColorChannel::Blue => if cell_red { 0.2 } else { 0.8 },
+                    _ => 0.5,
+                };
+                data[y * w + x] = 100.0 + v * 1000.0;
+            }
+        }
+        let frame = make_frame(w, h, BayerPattern::Rggb, data);
+        let base = SuperPixelConfig {
+            alignment: SuperPixelAlignment::Exact,
+            green_balance: false,
+            hot_pixel_filter: false,
+            chroma_lowpass: 0.0,
+        };
+        let raw = superpixel_bayer(&frame, &base).unwrap();
+        let lp = superpixel_bayer(
+            &frame,
+            &SuperPixelConfig { chroma_lowpass: 1.0, ..base },
+        )
+        .unwrap();
+        let chroma = |img: &LinearRgbImage| {
+            img.data
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|p| (p[0] - p[1]).abs() + (p[2] - p[1]).abs())
+                .sum::<f32>()
+        };
+        assert!(chroma(&lp) < chroma(&raw) * 0.35, "chroma not attenuated");
+        for (a, b) in raw.data.as_chunks::<3>().0.iter().zip(lp.data.as_chunks::<3>().0) {
+            assert_eq!(a[1].to_bits(), b[1].to_bits(), "green channel mutated");
+        }
+    }
+
+    #[test]
+    fn chroma_lowpass_preserves_uniform_color() {
+        let (w, h) = (16, 16);
+        let target = [0.75_f32, 0.40_f32, 0.25_f32];
+        let mut data = vec![0.0_f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                data[y * w + x] = 100.0 + target[BayerPattern::Rggb.color_at(y, x).rgb_index()] * 1000.0;
+            }
+        }
+        let frame = make_frame(w, h, BayerPattern::Rggb, data);
+        let rgb = superpixel_bayer(&frame, &SuperPixelConfig::default()).unwrap();
+        for p in rgb.data.as_chunks::<3>().0 {
+            assert_relative_eq!(p[0], target[0], epsilon = 1e-5);
+            assert_relative_eq!(p[1], target[1], epsilon = 1e-5);
+            assert_relative_eq!(p[2], target[2], epsilon = 1e-5);
+        }
     }
 
     #[test]
@@ -389,6 +549,7 @@ mod tests {
             alignment: SuperPixelAlignment::Exact,
             green_balance: false,
             hot_pixel_filter: true,
+            chroma_lowpass: 0.0,
         };
         let rgb = superpixel_bayer(&frame, &cfg).unwrap();
         for p in rgb.data.as_chunks::<3>().0 {

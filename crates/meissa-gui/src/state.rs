@@ -176,6 +176,7 @@ pub struct PipelineSelection {
     pub sp_align: SuperPixelAlignment,
     pub sp_green_balance: bool,
     pub sp_hot_pixel_filter: bool,
+    pub sp_chroma_lowpass: f32,
 
     // Dual ISO parameters (active only when Super Pixel is NOT enabled).
     pub dual_interp: InterpolationMethod,
@@ -227,6 +228,7 @@ impl Default for PipelineSelection {
             sp_align: SuperPixelAlignment::Exact,
             sp_green_balance: true,
             sp_hot_pixel_filter: false,
+            sp_chroma_lowpass: 1.0,
             dual_interp: InterpolationMethod::EdgeDirected,
             dual_chroma_smooth: ChromaSmoothMode::Off,
             dual_force: false,
@@ -395,6 +397,7 @@ impl PipelineSelection {
                 alignment: self.sp_align,
                 green_balance: self.sp_green_balance,
                 hot_pixel_filter: self.sp_hot_pixel_filter,
+                chroma_lowpass: self.sp_chroma_lowpass,
             },
             dual_iso,
             denoise: DenoiseConfig {

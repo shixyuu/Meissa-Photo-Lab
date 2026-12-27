@@ -142,6 +142,7 @@ cargo run --release -p meissa-gui -- --demo
 | `--sp-align` | `exact` / `centroid` | `exact` | 2×2 子像素相位对齐方式 |
 | `--green-balance` | flag | 关 | 启用稳健 Gr/Gb 绿平衡校正 |
 | `--hot-pixel-filter` | flag | 关 | 启用同色 4 邻域孤立坏点抑制 |
+| `--sp-chroma-lowpass` | `<f32>` | `1.0` | Super Pixel 色度高斯低通 sigma（输出像素，白平衡归一化 opponent 空间，G 不动；`0` 关闭）。抑制 R/B 半速率采样无抗混叠导致的伪色 |
 
 ### Magic Lantern Dual ISO 参数
 
