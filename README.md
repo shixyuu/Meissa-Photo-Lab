@@ -1,91 +1,125 @@
+<div align="center">
+
 # Meissa Photo Lab
 
-Meissa Photo Lab 是一个面向前期预处理的纯 Rust RAW 图像处理工具集，包含核心成像库 `meissa-core`、命令行工具 `meissa-cli`（二进制名 `meissa`）以及参考 **LightCraft**（`storytold/lightcraft`）暗房界面设计的纯 Rust 桌面端 GUI `meissa-gui`（基于 `egui`/`eframe 0.38`）。
+**纯净、高速的开源 RAW 前期预处理工作室**
 
-## 核心功能
+将相机原始传感器数据转化为更洁净、更高动态范围的标准 Adobe Linear DNG，<br/>
+无缝衔接你现有的后期调色工作流。
 
-- **多格式 RAW 解码**（纯 Rust `rawler 0.8`，零 C/C++ 依赖）：解码 CR2、CR3、DNG、NEF、ARW、ORF、RW2、PEF 等 Bayer CFA RAW 文件，自动提取黑/白电平、分相位光学黑边、白平衡、色彩矩阵和基础 EXIF。
-- **Bayer Super Pixel（超像素）**：
-  - 将每个 2×2 Bayer 单元直接合并为 `(H/2, W/2)` 线性 RGB，无跨通道去马赛克伪彩。
-  - 支持 `Exact` 直接合并与 `CentroidAligned`（9/16, 3/16, 3/16, 1/16 双线性相位对齐，消除 R/B 与 G 的半像素偏移）。
-  - 可选 `green_balance`（Gr/Gb 绿平衡校正）与 `hot_pixel_filter`（同色 4 邻域孤立坏点抑制）。
-- **RAW Denoise（RAW 域联合降噪与去马赛克）**（`crates/meissa-core/src/denoise/`）：
-  - **内置纯 Rust 经典引擎（开箱即用，无需外部模型）**：
-    - 在未截断负值的归一化 Bayer 域自动估计泊松-高斯噪声参数（`read_sigma` / `shot_gain`），并写入 DNG `NoiseProfile` 标签（`51041`）。
-    - 4 通道广义 Anscombe 方差稳定变换（GAT）+ 联合 4 通道 Non-Local Means 块相似降噪，亮度/色度独立调节。
-    - **RCD（Ratio Corrected Demosaicing）** 比例校正去马赛克 + 棋盘格消除 + **Inpaint Opposed** 单通道高光重建。
-  - **可插拔纯 Rust ONNX 神经网络引擎**（基于 `tract-onnx`，Cargo feature `onnx` 默认开启，零 C++ 运行时依赖）：
-    - 支持 3 种开源 RAW 模型张量契约：`Bayer4ChJointDemosaic`（DemosaicNet / RawNIND）、`Bayer4ChDenoise`（NAFNet-RAW / SIDD-RAW）和 `LinearRgbDenoise`（TreeNet / RawForge）。
-    - 支持可选噪声图通道、白平衡/gamma/sqrt 预后处理、`<model>.json` sidecar 配置，以及分块反射填充 + 升余弦羽化无缝拼接。
-    - 模型导出模板见 `scripts/export_onnx_template.py`。
-- **纯 Rust Lensfun 光学镜头校正**（`crates/meissa-core/src/lensfun/`）：
-  - 使用 `quick-xml` 直接解析开源 Lensfun v1/v2 XML 数据库（支持目录自动扫描与指定路径）。
-  - 机身/镜头模糊匹配、等效系数换算、焦距与焦距×光圈双线性插值。
-  - 物理正确线性顺序：先在畸变坐标上执行**暗角校正**（`pa` 模型，半对角线归一化并按 `crop_scale` 缩放），再通过**单次 Lanczos-3 / Bicubic 重采样**同时完成**畸变校正**（`poly3` / `poly5` / `ptlens`，Hugin 短边半高归一化，支持自动裁边缩放）与**横向色差校正（TCA）**（`linear` / `poly3`）。
-- **Magic Lantern Dual ISO 解码**（`crates/meissa-core/src/dual_iso/`）：
-  - 自动检测 4 种相位与 EV 差、分相位光学黑边 + Huber IRLS 稳健标定、边缘导向 / Catmull-Rom 缺失行插值、三区域 HDR 融合与色差空间中值平滑。
-  - 支持 `DualIsoFullRes`（RCD/Malvar）与 `DualIsoDenoise`（全分辨率 HDR + RAW 域降噪）。
-- **互斥约束（Dual ISO ⊥ Super Pixel）**：
-  - **Dual ISO 与 Super Pixel 不允许同时开启**。Core（`ProcessConfig::validate`）、CLI 与 GUI 三层均强制校验互斥。
-  - `Auto` 模式检测到 Dual ISO 时自动路由至全分辨率 `DualIsoFullRes`，单 ISO 时路由至 `SuperPixel`。
-- **标准 Adobe Linear DNG 1.4 输出**（`PhotometricInterpretation = 34892`）：
-  - 保留 `AsShotNeutral`、`ColorMatrix1/2`、`BaselineExposure`、`NoiseProfile`（`51041`）与 `ExifIFD`。
-  - 支持 `U16`（默认，可选 TPDF 抖动）与 `F32`、无压缩（默认）与 RFC 1950 zlib Deflate（`Compression = 8`, `Predictor = 1`），以及可选 `IFD0` 8-bit sRGB 预览缩略图 + `SubIFD` 原图。
+![Pure Rust](https://img.shields.io/badge/Pure-Rust-CE422B?style=flat-square&logo=rust&logoColor=white)
+![Zero C/C++ Deps](https://img.shields.io/badge/C%2FC%2B%2B%20Deps-Zero-2E8B57?style=flat-square)
+![Output](https://img.shields.io/badge/Output-Linear%20DNG%201.4-0165DD?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-555555?style=flat-square)
 
-## 桌面端 GUI（`meissa-gui`，参考 LightCraft 暗房界面）
+[核心特性](#核心特性) · [工作流](#无缝融入现有工作流) · [快速开始](#快速开始) · [完整使用手册](./README_Usage.md)
 
-- **视觉与布局**：参考 LightCraft（`storytold/lightcraft`）分层暗房配色，提供 `Charcoal`（默认）、`Midnight`、`Silver` 三套主题（`Silver` 保持深色画布边框以便校色）。界面保持极简干净，所有解释性说明统一放在鼠标悬浮提示（Tooltip）中。
-- **主要面板**：
-  - 顶部工具栏（打开 RAW / 目录 / 内置示例 / 搜索 / 主题切换 / 导出 DNG）
-  - 左侧图库边栏（All / Dual ISO / Single ISO / Exported 过滤、目录列表、输出目录选择）
-  - 中央画布（极简空状态拖拽卡片、缩略图网格视图、Loupe 缩放平移视图、可拖拽 Before/After 对比帘幕）
-  - 底部胶片条与控制条（视图切换、预览 EV 偏移、缩放比例、面板显隐）
-  - 右侧工具栏与检查器（固定 RGB/Luma 直方图 + 均分 EXIF 条；`Preprocess` 参数面板、`Info` 元数据面板、`Queue` 导出队列）
-- **启动方式**：
-  ```bash
-  # 启动桌面 GUI
-  cargo run --release -p meissa-gui
+<br/>
 
-  # 加载内置 3 张合成 14-bit 示例 RAW（色卡、3EV 魔灯 Dual ISO、高 ISO 夜景）直接体验
-  cargo run --release -p meissa-gui -- --demo
-  ```
-- **快捷键**：`G` 网格、`D` 单图 Loupe、`Y` Before/After 分屏帘幕、`\` 切换原图对比、`←/→` 切换照片、`F6` 胶片条、`F7` 左侧栏、`F8` 右侧检查器、`Ctrl+E` 导出当前 Linear DNG。
+<img src="docs/assets/meissa_gui_preview.png" alt="Meissa Photo Lab Darkroom Interface" width="92%" />
 
-## 构建与测试
+</div>
 
-```bash
-# 默认（包含纯 Rust ONNX 推理支持与桌面 GUI）
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo build --release --workspace
+---
 
-# 不包含 ONNX 的轻量纯经典构建
-cargo test --workspace --no-default-features
+## 为什么选择 Meissa？
+
+Meissa Photo Lab 不试图替代你的主力调色软件，而是专注做好**调色之前的最后一步**：在图像尚未经历色彩压缩与有损变换的**线性 RAW 域**内，完成降噪、双 ISO 动态范围融合、超像素下采样与镜头光学修正，最终输出完整保留白平衡、色彩矩阵与 EXIF 的 **Linear DNG 1.4**。
+
+无需配置庞大的外部运行库，无需云端上传——整套引擎、命令行与暗房桌面端均以 **100% 纯 Rust** 构建，零 C/C++ 依赖，开箱即用。
+
+---
+
+## 核心特性
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>RAW Denoise · 传感器域降噪</h3>
+      在去马赛克与色彩转换之前直接处理 RAW 噪声，并重建单通道高光溢出。内置零依赖经典引擎开箱即用，同时支持即插即用加载开源 <b>ONNX</b> 神经网络模型。
+    </td>
+    <td width="50%" valign="top">
+      <h3>Bayer Super Pixel · 原生超像素</h3>
+      直接将 2×2 Bayer 单元合成为线性 RGB，从源头杜绝去马赛克伪彩与摩尔纹；提供质心相位对齐、绿平衡校正与孤立坏点抑制。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Magic Lantern Dual ISO · 一键双 ISO</h3>
+      自动识别魔灯双 ISO 相位与曝光差，完成稳健标定、缺失行重建与全分辨率 HDR 融合，充分释放佳能机身隐藏动态范围。
+    </td>
+    <td width="50%" valign="top">
+      <h3>Lensfun 光学校正 · 物理线性顺序</h3>
+      原生解析开源 Lensfun 数据库，先在线性域校正暗角，再通过单次高质量重采样同步完成几何畸变与横向色差（TCA）修正。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>专注暗房界面 · 零干扰交互</h3>
+      参考 <b>LightCraft</b> 暗房美学设计的原生桌面应用，内置 Charcoal / Midnight / Silver 三套主题、实时直方图、分屏对比帘幕与批处理队列；全部参数解释收于鼠标悬浮提示。
+    </td>
+    <td width="50%" valign="top">
+      <h3>标准 Linear DNG 1.4 · 专业交接</h3>
+      支持 16-bit 整型与 32-bit 浮点输出，完整写入色彩矩阵、白平衡、噪声模型与 EXIF 元数据，可直接导入 Lightroom、Capture One、Darktable 或 DaVinci Resolve。
+    </td>
+  </tr>
+</table>
+
+---
+
+## 无缝融入现有工作流
+
+```text
+  Camera RAW                   Meissa Photo Lab                     Linear DNG 1.4
+  CR2 / CR3 / NEF              ┌──────────────────────────────┐     16-bit / 32-bit Float
+  ARW / ORF / RW2    ───────▶  │  RAW Denoise / Super Pixel   │ ──▶ 保留色彩矩阵与 EXIF
+  PEF / DNG / ...              │  Dual ISO HDR  +  Lensfun    │     导入任意后期调色软件
+                               └──────────────────────────────┘
 ```
 
-## CLI 用法示例
+> **设计原则**：`Super Pixel` 与 `Dual ISO` 在物理路径上严格互斥——避免双 ISO 交错行被直接降采样破坏细节；`Auto` 模式会根据 RAW 自动路由到最合适的管线。
+
+---
+
+## 快速开始
+
+### 启动桌面端暗房
 
 ```bash
-# 1. 检测 RAW 信息与 Dual ISO 参数
-./target/release/meissa inspect photo.CR2 --json
+# 直接体验内置 3 张 14-bit 示例 RAW（标准色卡 / 3EV 魔灯 Dual ISO / 高 ISO 夜景）
+cargo run --release -p meissa-gui -- --demo
 
-# 2. RAW Denoise（纯 Rust 经典 GAT+NLM+RCD+高光重建）
-./target/release/meissa process photo.CR2 -o photo_dn.dng \
-  --mode raw-denoise --luma-denoise 0.55 --chroma-denoise 0.85
-
-# 3. RAW Denoise（加载自定义开源 ONNX 模型，配合同名 .json sidecar）
-./target/release/meissa process photo.CR2 -o photo_ai.dng \
-  --mode raw-denoise --onnx-model ./models/rawnind_bayer.onnx
-
-# 4. 魔灯 Dual ISO + RAW Denoise + Lensfun 光学校正
-./target/release/meissa process dual.CR2 -o dual_full.dng \
-  --mode dual-iso-denoise --bit-depth f32 \
-  --lensfun --lensfun-db /usr/share/lensfun/version_2
-
-# 5. Super Pixel（质心相位对齐 + 绿平衡 + 坏点抑制；与 Dual ISO 互斥）
-./target/release/meissa process photo.DNG -o photo_sp.dng \
-  --mode superpixel --sp-align centroid --green-balance --hot-pixel-filter
-
-# 6. 批量多线程处理
-./target/release/meissa batch ./raw_dir -o ./dng_out --recursive --jobs 8 --json
+# 启动空工作区并拖入你自己的 RAW 文件
+cargo run --release -p meissa-gui
 ```
+
+### 命令行一键预处理
+
+```bash
+cargo build --release -p meissa-cli
+
+# 自动识别单 ISO / Dual ISO 并输出标准 Linear DNG
+./target/release/meissa process photo.CR2 -o photo_clean.dng
+```
+
+> **需要完整参数与进阶配置？**
+> 请阅读 [**完整使用手册（README_Usage.md）**](./README_Usage.md)，包含全部 CLI 参数示例、GUI 快捷键、自定义 ONNX 开源模型接入、Lensfun 数据库配置与管线技术说明。
+
+---
+
+## 项目结构
+
+| Crate | 定位 | 说明 |
+| :--- | :--- | :--- |
+| [`meissa-core`](crates/meissa-core) | 核心成像库 | RAW 解码、Super Pixel、RAW Denoise（经典 + ONNX）、Dual ISO、Lensfun、Linear DNG 编码 |
+| [`meissa-cli`](crates/meissa-cli) | 命令行工具 | `inspect` / `process` / `batch` 多线程批处理与 JSON 输出 |
+| [`meissa-gui`](crates/meissa-gui) | 桌面端暗房 | 纯 Rust 原生 UI，支持实时预览、分屏对比与队列导出 |
+
+---
+
+## 许可与致谢
+
+本项目采用 **MIT / Apache-2.0** 双许可开源。
+
+- 界面美学与暗房布局参考自 [LightCraft](https://github.com/storytold/lightcraft)
+- 底层能力基于开源生态：`rawler`、`tract-onnx`、`egui / eframe` 与 [Lensfun](https://lensfun.github.io/) 镜头数据库
