@@ -111,7 +111,7 @@ cargo build --release -p meissa-cli
 
 | Crate | 定位 | 说明 |
 | :--- | :--- | :--- |
-| [`meissa-core`](crates/meissa-core) | 核心成像库 | RAW 解码、Super Pixel、RAW Denoise（经典 + ONNX）、Dual ISO、Lensfun、Linear DNG 编码 |
+| [`meissa-core`](https://github.com/shixyuu/meissa-RAW-core) | 独立核心库 | 独立仓库 [`meissa-RAW-core`](https://github.com/shixyuu/meissa-RAW-core)（Git 依赖 `tag = "v0.1.0"`）：RAW 解码、Super Pixel、RAW Denoise（经典 + ONNX）、Dual ISO、Lensfun、Linear DNG 编码 |
 | [`meissa-cli`](crates/meissa-cli) | 命令行工具 | `inspect` / `process` / `batch` 多线程批处理与 JSON 输出 |
 | [`meissa-gui`](crates/meissa-gui) | 桌面端暗房 | 纯 Rust 原生 UI，支持实时预览、分屏对比与队列导出 |
 

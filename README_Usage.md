@@ -201,14 +201,14 @@ cargo run --release -p meissa-gui -- --demo
   - 检测到 Dual ISO → 路由至全分辨率 **`DualIsoFullRes`**
   - 单 ISO RAW → 路由至 **`SuperPixel`**
 
-### Bayer Super Pixel（`crates/meissa-core/src/superpixel.rs`）
+### Bayer Super Pixel（`meissa-RAW-core/src/superpixel.rs`）
 
 - 将每个 2×2 Bayer 单元直接合并为 `(H/2, W/2)` 线性 RGB，无跨通道去马赛克伪彩。
 - `exact`：直接合并原始 2×2 单元。
 - `centroid`（`CentroidAligned`）：采用 `9/16, 3/16, 3/16, 1/16` 双线性相位对齐，消除 R/B 与 G 的半像素偏移。
-- 支持可选 `green_balance`（Gr/Gb 绿平衡校正）与 `hot_pixel_filter`（同色 4 邻域孤立坏点抑制）。
+- 支持可选 `green_balance`（Gr/Gb 绿平衡校正）、`hot_pixel_filter`（同色 4 邻域孤立坏点抑制）与 `chroma_lowpass`（WB 归一化色差低通滤波）。
 
-### Magic Lantern Dual ISO（`crates/meissa-core/src/dual_iso/`）
+### Magic Lantern Dual ISO（`meissa-RAW-core/src/dual_iso/`）
 
 - 自动检测 4 种相位与曝光 EV 差。
 - 分相位光学黑边扣除 + Huber IRLS 稳健标定。
@@ -220,7 +220,7 @@ cargo run --release -p meissa-gui -- --demo
 
 ## 5. RAW Denoise 与自定义 ONNX 模型接入
 
-模块位于 `crates/meissa-core/src/denoise/`，包含内置经典引擎与可插拔 ONNX 引擎。
+模块位于独立仓库 [`meissa-RAW-core`](https://github.com/shixyuu/meissa-RAW-core) 的 `src/denoise/`，包含内置经典引擎与可插拔 ONNX 引擎。
 
 ### 内置纯 Rust 经典引擎（开箱即用，无需外部模型）
 
@@ -266,13 +266,13 @@ cargo run --release -p meissa-gui -- --demo
 | `tile_overlap` | `16` | 相邻分块重叠宽度 |
 | `noise_scale` | `1.0` | 噪声图通道缩放系数 |
 
-PyTorch 导出模板请参考 [`scripts/export_onnx_template.py`](scripts/export_onnx_template.py)。
+PyTorch 导出模板请参考 [`meissa-RAW-core/scripts/export_onnx_template.py`](https://github.com/shixyuu/meissa-RAW-core/blob/main/scripts/export_onnx_template.py)。
 
 ---
 
 ## 6. Lensfun 光学校正配置
 
-模块位于 `crates/meissa-core/src/lensfun/`，使用 `quick-xml` 直接解析开源 Lensfun v1/v2 XML 数据库，零 C/C++ 依赖。
+模块位于独立仓库 [`meissa-RAW-core`](https://github.com/shixyuu/meissa-RAW-core) 的 `src/lensfun/`，使用 `quick-xml` 直接解析开源 Lensfun v1/v2 XML 数据库，零 C/C++ 依赖。
 
 - **数据库发现**：省略 `--lensfun-db` 时自动扫描系统 Lensfun 目录，也可通过 `--lensfun-db` 指定单个 XML 文件或目录。
 - **匹配与插值**：机身/镜头模糊匹配、等效系数换算、焦距与焦距 × 光圈双线性插值；EXIF 缺失或识别不准时可通过 `--lens-model`、`--focal-length`、`--aperture`、`--crop-factor` 覆盖。

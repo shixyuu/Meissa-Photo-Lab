@@ -4,7 +4,6 @@ use std::process::Command;
 use serde_json::Value;
 use tempfile::tempdir;
 
-#[path = "../../meissa-core/tests/common/mod.rs"]
 mod common;
 
 use common::{validate_linear_dng_bytes, write_synthetic_cfa_dng, SyntheticCfaDngParams};

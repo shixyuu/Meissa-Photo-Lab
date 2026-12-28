@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/meissa-core", "crates/meissa-cli", "crates/meissa-gui"]
+members = ["crates/meissa-cli", "crates/meissa-gui"]
 resolver = "2"
 
 [workspace.package]
